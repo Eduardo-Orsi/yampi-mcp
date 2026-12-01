@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kitBody, mergeCoupon, mergeKit, refuseIfForbidden, skuUpdateBody } from "../src/tools/write";
+import { kitBody, mergeCoupon, mergeKit, refuseIfForbidden, skuUpdateBody, variationValueIds } from "../src/tools/write";
 import { cashbackPeriodQuery, transactionDateFilter, transactionSearch, transactionView } from "../src/tools/read";
 import { resolveStore } from "../src/tools/common";
 import { grantId } from "../src/authorize";
@@ -103,20 +103,29 @@ describe("coupon edits", () => {
 });
 
 describe("SKU updates", () => {
-  it("forwards every selected variation value in the format Yampi requires", () => {
+  it("repeats the SKU's variation values, as an array", () => {
     expect(
-      skuUpdateBody({
-        product_id: 42,
-        sale_price: 129.99,
-        cost_price: 0,
-        variations_values_ids: [101, 202],
-      }),
-    ).toEqual({
+      skuUpdateBody({ product_id: 42, sale_price: 129.99, cost_price: 0, variations_values_ids: [101, 202] }),
+    ).toEqual({ product_id: 42, price_sale: 129.99, price_cost: 0, variations_values_ids: [101, 202] });
+  });
+
+  it("leaves the field out for a simple product's SKU, which has no variations", () => {
+    expect(skuUpdateBody({ product_id: 42, sale_price: 10, cost_price: 5, variations_values_ids: [] })).toEqual({
       product_id: 42,
-      price_sale: 129.99,
-      price_cost: 0,
-      variations_values_ids: [101, 202],
+      price_sale: 10,
+      price_cost: 5,
     });
+  });
+
+  it("reads the value ids from a SKU, as a plain array or as an include", () => {
+    const variations = [
+      { name: "Size", id: 1, value: "M", value_id: 101 },
+      { name: "Color", id: 2, value: "Red", value_id: 202 },
+    ];
+    expect(variationValueIds({ variations })).toEqual([101, 202]);
+    expect(variationValueIds({ variations: { data: variations } })).toEqual([101, 202]);
+    expect(variationValueIds({ variations: [] })).toEqual([]);
+    expect(variationValueIds({})).toEqual([]);
   });
 });
 
