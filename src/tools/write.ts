@@ -88,6 +88,37 @@ export interface KitFields {
   items?: z.infer<typeof KIT_ITEM>[];
 }
 
+export interface SkuUpdateFields {
+  product_id: number | string;
+  sale_price?: number;
+  cost_price: number;
+  variations_values_ids: number[];
+}
+
+/**
+ * The variation value ids that identify a SKU, read from the SKU itself.
+ * `variations` comes back as a plain array on `/catalog/skus/{id}`, and as
+ * `{ data: [...] }` when it is an include; a simple product's SKU has none.
+ */
+export function variationValueIds(sku: any): number[] {
+  const variations = Array.isArray(sku?.variations) ? sku.variations : (sku?.variations?.data ?? []);
+  return variations.map((v: any) => v.value_id).filter((id: unknown) => id !== undefined && id !== null);
+}
+
+/**
+ * Yampi rejects a price update on a SKU with variations unless the body repeats
+ * its `variations_values_ids`, one per variation. A simple product's SKU has
+ * none, and the field stays out of the body, as before.
+ */
+export function skuUpdateBody(fields: SkuUpdateFields) {
+  return {
+    product_id: fields.product_id,
+    price_sale: fields.sale_price,
+    price_cost: fields.cost_price,
+    ...(fields.variations_values_ids.length > 0 ? { variations_values_ids: fields.variations_values_ids } : {}),
+  };
+}
+
 /** Keeps the fields the caller actually sent, so a merge cannot overwrite data with `undefined`. */
 function sent<T extends object>(changes: T): Partial<T> {
   return Object.fromEntries(
@@ -311,14 +342,22 @@ export function registerWriteTools(server: McpServer, ctx: Context) {
         if (sku.sku_id === undefined) {
           return toolError("When updating a SKU, provide `sku_id` on each item. Use get_product to find them.");
         }
-        // Yampi requires product_id and price_cost even on a partial update.
+        // Yampi requires product_id, price_cost and the SKU's variation values even on a partial update.
         if (sku.sale_price !== undefined || sku.cost_price !== undefined) {
           if (sku.cost_price === undefined) {
             return toolError(`Yampi requires \`cost_price\` alongside \`sale_price\` on SKU ${sku.sku_id}.`);
           }
+          // The SKU's own variation values, never the caller's: they identify which
+          // combination this SKU is, and a price update must not move it to another.
+          const current = await ctx.client.request<any>(alias, `/catalog/skus/${sku.sku_id}`);
           const updated = await ctx.client.request<any>(alias, `/catalog/skus/${sku.sku_id}`, {
             method: "PUT",
-            body: { product_id, price_sale: sku.sale_price, price_cost: sku.cost_price },
+            body: skuUpdateBody({
+              product_id,
+              sale_price: sku.sale_price,
+              cost_price: sku.cost_price,
+              variations_values_ids: variationValueIds(current.data),
+            }),
           });
           done.push(updated.data);
         }
